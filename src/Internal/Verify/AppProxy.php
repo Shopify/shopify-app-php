@@ -242,27 +242,28 @@ class AppProxy
     /**
      * Generate the param string for HMAC calculation.
      *
-     * Alphabetically sorts params and stringifies them according to Shopify's spec:
+     * Stringifies and sorts params according to Shopify's spec:
      * - Separate key & value using =
      * - No separators between key-value pairs
      * - Array values are comma-separated
+     * - The complete key=value entries are sorted by their UTF-8 bytes
      */
     private static function generateParamString(array $params): string
     {
-        // Sort params alphabetically by key
-        ksort($params);
-
-        // Build param string
-        $paramString = '';
+        // Build the entries first: a sort of the keys alone puts `a=1` before
+        // `a-b=2`, but Shopify signs `a-b=2a=1`
+        $entries = [];
         foreach ($params as $key => $value) {
             if (is_array($value)) {
-                // Arrays are stringified as comma-separated values
-                $paramString .= $key . '=' . implode(',', $value);
+                $entries[] = $key . '=' . implode(',', $value);
             } else {
-                $paramString .= $key . '=' . $value;
+                $entries[] = $key . '=' . $value;
             }
         }
 
-        return $paramString;
+        // strcmp compares bytes, so the order does not depend on the locale
+        usort($entries, 'strcmp');
+
+        return implode('', $entries);
     }
 }

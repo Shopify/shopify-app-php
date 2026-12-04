@@ -5,7 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.1]
+
+- Strengthen request verification for App Home, Admin and POS UI extensions, webhooks, and Flow actions.
+- `verifyAppProxyReq` builds the signed string from the complete `key=value` entries and sorts them by UTF-8 bytes, as Shopify does. Before this, the package sorted the keys only, so the package returned the `invalid_signature` response for a valid request whose param names sort differently, such as `a` and `a-b`. A signature over the key order is now rejected, and nothing else about verification changes.
+- Accept request header values that are lists of strings, as Laravel and Symfony's `$request->headers->all()` returns them. The verify methods use a list that contains one string as that string, and no longer raise `TypeError` for these headers. An `Authorization` or HMAC header with more than one value, an empty list, or a value that is not a string fails verification with the documented 401 response. The package never uses one of its values. A shop or `Origin` header with such a value is handled as a missing header.
+- `verifyAppHomeReq` now uses the `Authorization` header whenever it is present, as the docs say. An empty value, a list that contains one empty string, or `"0"` returns the 401 `invalid_id_token` response, instead of falling back to the `id_token` URL param.
 
 ## [1.1.0]
 

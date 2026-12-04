@@ -177,10 +177,10 @@ class AppHomeReq
         $query = $urlParts['query'] ?? '';
         parse_str($query, $queryParams);
 
-        // Check for Authorization header to determine request type
-        $authHeader = $normalizedHeaders['authorization'] ?? '';
-        $hasAuthorizationHeader = !empty($authHeader);
-        $hasIdToken = strpos($authHeader, 'Bearer ') === 0;
+        // A present Authorization header decides the request type, whatever its value.
+        // An empty or invalid value fails the Bearer check below.
+        $hasAuthorizationHeader = array_key_exists('authorization', $normalizedHeaders);
+        $authHeader = $hasAuthorizationHeader ? $normalizedHeaders['authorization'] : null;
 
         $idToken = null;
 
@@ -196,7 +196,7 @@ class AppHomeReq
 
             $idToken = $idTokenParam;
         } else {
-            if (strpos($authHeader, 'Bearer ') !== 0) {
+            if (!is_string($authHeader) || strpos($authHeader, 'Bearer ') !== 0) {
                 return new ResultWithExchangeableIdToken(
                     ok: false,
                     shop: null,
@@ -327,10 +327,38 @@ class AppHomeReq
             );
         }
 
-        $dest = $payload['dest'] ?? '';
-        $destParts = parse_url($dest);
-        $shopHostname = $destParts['host'] ?? $dest;
-        $shop = str_replace('.myshopify.com', '', $shopHostname);
+        // Verify the ID token was issued by the shop's admin
+        $adminIssued = AdminIssuedIdToken::fromPayload($payload);
+        if ($adminIssued === null) {
+            // For document requests with a token issued elsewhere, redirect to the patch ID token page
+            if (!$hasAuthorizationHeader) {
+                return self::buildPatchIdTokenRedirect($urlParts, $path, $query, $appHomePatchIdTokenPath, $req);
+            }
+
+            // For fetch requests, return 401 with retry header
+            return new ResultWithExchangeableIdToken(
+                ok: false,
+                shop: null,
+                idToken: null,
+                userId: null,
+                invalidTokenResponse: null,
+                log: new LogWithReq(
+                    code: 'invalid_id_token',
+                    detail: 'ID token verification failed. Respond 401 Unauthorized using the provided response.',
+                    req: Request::redactForLog($req)
+                ),
+                response: new ResponseInfo(
+                    status: 401,
+                    body: 'Unauthorized',
+                    headers: [
+                        'X-Shopify-Retry-Invalid-Session-Request' => '1'
+                    ]
+                )
+            );
+        }
+
+        $shopHostname = $adminIssued->host;
+        $shop = $adminIssued->shop;
 
         // Extract userId from sub claim
         $userId = $payload['sub'] ?? null;

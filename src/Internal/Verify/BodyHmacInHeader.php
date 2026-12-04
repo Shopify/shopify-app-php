@@ -139,16 +139,18 @@ class BodyHmacInHeader
             );
         }
 
-        // HMAC validation
+        // HMAC validation. An HMAC header with an invalid value is not a string, and matches no secret.
+        $hmacValid = false;
+        if (is_string($receivedHmac)) {
+            // Try current secret first
+            $calculatedHmac = base64_encode(hash_hmac('sha256', $body, $clientSecret, true));
+            $hmacValid = hash_equals($calculatedHmac, $receivedHmac);
 
-        // Try current secret first
-        $calculatedHmac = base64_encode(hash_hmac('sha256', $body, $clientSecret, true));
-        $hmacValid = hash_equals($calculatedHmac, $receivedHmac);
-
-        // If current secret fails and old secret is provided, try old secret
-        if (!$hmacValid && $oldClientSecret !== null && $oldClientSecret !== '') {
-            $calculatedHmacOld = base64_encode(hash_hmac('sha256', $body, $oldClientSecret, true));
-            $hmacValid = hash_equals($calculatedHmacOld, $receivedHmac);
+            // If current secret fails and old secret is provided, try old secret
+            if (!$hmacValid && $oldClientSecret !== null && $oldClientSecret !== '') {
+                $calculatedHmacOld = base64_encode(hash_hmac('sha256', $body, $oldClientSecret, true));
+                $hmacValid = hash_equals($calculatedHmacOld, $receivedHmac);
+            }
         }
 
         if (!$hmacValid) {
@@ -168,8 +170,31 @@ class BodyHmacInHeader
             );
         }
 
+        // The shop header is not covered by the HMAC. Only a signed body that is a
+        // JSON object is verified.
+        if (!self::isJsonObjectBody($body)) {
+            return new ResultForReq(
+                ok: false,
+                shop: null,
+                log: new LogWithReq(
+                    code: 'invalid_body',
+                    detail: 'Request body is not a JSON object. Respond 401 Unauthorized using the provided response.',
+                    req: Request::redactForLog($req)
+                ),
+                response: new ResponseInfo(
+                    status: 401,
+                    body: 'Unauthorized',
+                    headers: (object)[]
+                )
+            );
+        }
+
         // Extract shop from header (first configured name present)
         [$shopDomain] = self::firstHeaderValueAndName($normalizedHeaders, $shopHeaderNames);
+        // A shop header with an invalid value is handled as missing
+        if (!is_string($shopDomain)) {
+            $shopDomain = '';
+        }
         // Extract shop by removing .myshopify.com suffix
         $shop = str_replace('.myshopify.com', '', $shopDomain);
 
@@ -190,15 +215,30 @@ class BodyHmacInHeader
     }
 
     /**
-     * @param array<string, string> $normalizedHeaders
+     * Whether the body, after leading JSON whitespace, is a JSON object.
+     */
+    private static function isJsonObjectBody(string $body): bool
+    {
+        if (!str_starts_with(ltrim($body, " \t\n\r"), '{')) {
+            return false;
+        }
+        // Decoding without an assoc flag makes a JSON array an array, not an object.
+        return json_decode($body) instanceof \stdClass;
+    }
+
+    /**
+     * The value of the first header name that is present. The value is not a
+     * string when the header value is invalid (see Headers::normalize()).
+     *
+     * @param array<string, mixed> $normalizedHeaders
      * @param list<string> $names
-     * @return array{0: string, 1: string} [value, matchedKey]
+     * @return array{0: mixed, 1: string} [value, matchedKey]
      */
     private static function firstHeaderValueAndName(array $normalizedHeaders, array $names): array
     {
         foreach ($names as $name) {
             $key = strtolower($name);
-            if (isset($normalizedHeaders[$key])) {
+            if (array_key_exists($key, $normalizedHeaders)) {
                 return [$normalizedHeaders[$key], $key];
             }
         }

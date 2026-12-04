@@ -78,8 +78,9 @@ class NonExchangeableIdToken
         // Handle OPTIONS requests for CORS preflight
         if ($method === 'OPTIONS') {
             $origin = $normalizedHeaders['origin'] ?? '';
-            // If Origin is different from app URL, return CORS headers
-            if ($origin && $origin !== $url) {
+            // If Origin is different from app URL, return CORS headers.
+            // An Origin header with an invalid value is handled as missing.
+            if (is_string($origin) && $origin && $origin !== $url) {
                 return new ResultWithNonExchangeableIdToken(
                     ok: true,
                     shop: null,
@@ -104,7 +105,7 @@ class NonExchangeableIdToken
         }
 
         // Check for Authorization header
-        if (!isset($normalizedHeaders['authorization'])) {
+        if (!array_key_exists('authorization', $normalizedHeaders)) {
             return new ResultWithNonExchangeableIdToken(
                 ok: false,
                 shop: null,
@@ -122,9 +123,9 @@ class NonExchangeableIdToken
             );
         }
 
-        // Extract the Bearer token
-        $authHeader = $normalizedHeaders['authorization'] ?? '';
-        if (strpos($authHeader, 'Bearer ') !== 0) {
+        // Extract the Bearer token. An Authorization header with an invalid value is not a string.
+        $authHeader = $normalizedHeaders['authorization'];
+        if (!is_string($authHeader) || strpos($authHeader, 'Bearer ') !== 0) {
             return new ResultWithNonExchangeableIdToken(
                 ok: false,
                 shop: null,
