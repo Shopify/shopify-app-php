@@ -206,6 +206,10 @@ So that the package can support multiple frameworks, your app must convert your 
 
 **Don't** filter headers, drop query parameters, or re-encode the body. Verification depends on the exact bytes Shopify sent. Altering them causes valid requests to fail verification.
 
+Each header value can be a string, or a list of strings. Laravel and Symfony give every header as a list: `$request->headers->all()` returns `['authorization' => ['Bearer ...']]`. Pass this array unchanged. The package uses a list that contains one string as that string.
+
+**Don't** take the first value of each list, or join the values. A request that sends the `Authorization` header or the HMAC header more than once fails verification.
+
 Laravel Example:
 
 ```php
@@ -214,6 +218,7 @@ function requestToShopifyReq($request)
 {
     return [
         'method' => $request->method(),
+        // A list of values for each header. Pass it unchanged.
         'headers' => $request->headers->all(),
         'url' => $request->fullUrl(),
         'body' => $request->getContent(),
@@ -230,6 +235,7 @@ function requestToShopifyReq(Request $request)
 {
     return [
         'method' => $request->getMethod(),
+        // A list of values for each header. Pass it unchanged.
         'headers' => $request->headers->all(),
         'url' => $request->getUri(),
         'body' => $request->getContent(),
@@ -329,7 +335,7 @@ Common properties (all verify functions):
 | Property | Description | Nullable |
 | --- | --- | --- |
 | `ok` | Boolean indicating if the request passed verification. Respond with the Response if `false` | No |
-| `shop` | The shop sub domain (e.g: `test-shop`, for `test-shop.myshopify.com`). `null` when verification fails. Already parsed correctly for the request type and verified. Always use this value. See [Getting the shop](#getting-the-shop). | Yes |
+| `shop` | The shop sub domain (e.g: `test-shop`, for `test-shop.myshopify.com`). `null` when verification fails. The package parses it according to the request type. Always use this value. See [Getting the shop](#getting-the-shop). | Yes |
 | `log` | Object containing `code`, `detail`, and `req` for debugging and monitoring. | No |
 | `response` | Pre-built HTTP response with `status`, `body`, and `headers`. Return this when `ok` is `false`. Carries required security headers. Return it as-is. | No |
 
@@ -349,9 +355,11 @@ Properties for App Proxy Requests (`verifyAppProxyReq`):
 
 ### Getting the shop
 
-**Do** use `shop` from the verify result. We securely parse it from the request, avoiding known attack vectors.
+**Do** use `shop` from the verify result. The package returns it only when the request passes verification.
 
-**Don't** read the shop from the request yourself (for example by decoding the ID token). That is fragile and skips that protection.
+**Don't** read the shop from the request yourself. For example, decoding the ID token without verifying it skips the package's checks.
+
+Webhook and Flow action verification require a JSON object. If you have webhook subscriptions that deliver XML, switch them to JSON before upgrading.
 
 ```php
 $shop = $result->shop; // e.g. "test-shop"
@@ -966,7 +974,7 @@ The package already handles these for you. Rebuilding them yourself is slower, a
 
 | Don't | Do instead | Why |
 | --- | --- | --- |
-| Parse the shop from the ID token or request | Use `$result->shop` | It is already parsed correctly per request type and verified against spoofing. The shop decides which store's token is used. |
+| Parse the shop from the ID token or request | Use `$result->shop` | The package parses it according to the request type. Use it to look up the store’s access token. |
 | Build your own token-refresh page | Use `appHomePatchIdToken` | It returns a complete, safe response. Custom pages that render request values are a common injection risk. |
 | Render App Home without the response headers | Return `$result->response->headers` | These are the required iframe-protection headers (for example CSP `frame-ancestors`). |
 | Craft your own response on a failed verify | Return `$result->response` as-is | It has the correct status and the security headers already set. |

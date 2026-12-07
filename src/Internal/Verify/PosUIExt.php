@@ -97,8 +97,9 @@ class PosUIExt
         // Handle OPTIONS requests for CORS preflight
         if ($method === 'OPTIONS') {
             $origin = $normalizedHeaders['origin'] ?? '';
-            // If Origin is different from app URL, return CORS headers
-            if ($origin && $origin !== $url) {
+            // If Origin is different from app URL, return CORS headers.
+            // An Origin header with an invalid value is handled as missing.
+            if (is_string($origin) && $origin && $origin !== $url) {
                 return new ResultWithExchangeableIdToken(
                     ok: true,
                     shop: null,
@@ -125,7 +126,7 @@ class PosUIExt
         }
 
         // Check for Authorization header
-        if (!isset($normalizedHeaders['authorization'])) {
+        if (!array_key_exists('authorization', $normalizedHeaders)) {
             return new ResultWithExchangeableIdToken(
                 ok: false,
                 shop: null,
@@ -145,9 +146,9 @@ class PosUIExt
             );
         }
 
-        // Extract the Bearer token
-        $authHeader = $normalizedHeaders['authorization'] ?? '';
-        if (strpos($authHeader, 'Bearer ') !== 0) {
+        // Extract the Bearer token. An Authorization header with an invalid value is not a string.
+        $authHeader = $normalizedHeaders['authorization'];
+        if (!is_string($authHeader) || strpos($authHeader, 'Bearer ') !== 0) {
             return new ResultWithExchangeableIdToken(
                 ok: false,
                 shop: null,
@@ -243,11 +244,27 @@ class PosUIExt
             );
         }
 
-        // Extract shop from dest claim (format: https://shop-name.myshopify.com)
-        $dest = $payload['dest'] ?? '';
-        $shop = $dest;
-        $shop = str_replace('https://', '', $shop);
-        $shop = str_replace('.myshopify.com', '', $shop);
+        // Verify the ID token was issued by the shop's admin
+        $adminIssued = AdminIssuedIdToken::fromPayload($payload);
+        if ($adminIssued === null) {
+            return new ResultWithExchangeableIdToken(
+                ok: false,
+                shop: null,
+                idToken: null,
+                userId: null,
+                invalidTokenResponse: null,
+                log: new LogWithReq(
+                    code: 'invalid_id_token',
+                    detail: 'ID token verification failed. Respond 401 Unauthorized using the provided response.',
+                    req: Request::redactForLog($req)
+                ),
+                response: new ResponseInfo(
+                    status: 401,
+                    body: 'Unauthorized',
+                    headers: (object)[]
+                )
+            );
+        }
 
         // Extract user ID from sub claim
         $userId = $payload['sub'] ?? null;
@@ -255,7 +272,7 @@ class PosUIExt
 
         return new ResultWithExchangeableIdToken(
             ok: true,
-            shop: $shop,
+            shop: $adminIssued->shop,
             idToken: new IdToken(
                 exchangeable: true,
                 token: $idToken,
