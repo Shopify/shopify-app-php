@@ -7,6 +7,7 @@ namespace Shopify\App\Internal\Helpers;
 use Shopify\App\Internal\Utils\Headers;
 use Shopify\App\Internal\Utils\Encoding;
 use Shopify\App\Internal\Utils\Request;
+use Shopify\App\Internal\Utils\Shop;
 use Shopify\App\Types\ResultForReq;
 use Shopify\App\Types\LogWithReq;
 use Shopify\App\Types\ResponseInfo;
@@ -35,7 +36,6 @@ class AppHomeRedirect
         string $shop
     ): ResultForReq {
         $clientId = $config['clientId'] ?? '';
-        $shopDomain = "{$shop}.myshopify.com";
 
         // Validate request object
         $headers = $request['headers'] ?? null;
@@ -73,6 +73,26 @@ class AppHomeRedirect
                 )
             );
         }
+
+        // Validate shop is a valid shop name before building headers or returning it
+        if (!Shop::isValidShopName($shop)) {
+            return new ResultForReq(
+                ok: false,
+                shop: null,
+                log: new LogWithReq(
+                    code: 'invalid_shop',
+                    detail: "Shop was not a valid shop name (e.g., 'shop-name'). Respond 400 Bad Request using the provided response.",
+                    req: Request::redactForLog($request)
+                ),
+                response: new ResponseInfo(
+                    status: 400,
+                    body: 'Bad Request',
+                    headers: (object)[]
+                )
+            );
+        }
+
+        $shopDomain = "{$shop}.myshopify.com";
 
         // Validate redirect URL is a relative path starting with /
         if (!self::isValidRelativeUrl($redirectUrl)) {
@@ -177,7 +197,7 @@ class AppHomeRedirect
      * @param string $redirectUrl The redirect URL to validate
      * @return bool True if valid relative URL, False otherwise
      */
-    private static function isValidRelativeUrl(string $redirectUrl): bool
+    public static function isValidRelativeUrl(string $redirectUrl): bool
     {
         // Must be non-empty and start with /
         if (empty($redirectUrl) || $redirectUrl[0] !== '/') {

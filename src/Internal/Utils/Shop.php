@@ -23,6 +23,14 @@ class Shop
     }
 
     /**
+     * Check that a valid shop domain starts at a position in a text.
+     */
+    public static function startsWithValidShopDomain(string $text, int $position): bool
+    {
+        return preg_match('/\G[a-zA-Z0-9][a-zA-Z0-9\-]*\.myshopify\.com/', $text, $matches, 0, $position) === 1;
+    }
+
+    /**
      * Check that a value is a valid shop domain, e.g. "shop-name.myshopify.com".
      */
     public static function isValidShopDomain(mixed $value): bool

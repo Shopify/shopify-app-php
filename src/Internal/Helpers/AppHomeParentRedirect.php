@@ -7,6 +7,7 @@ namespace Shopify\App\Internal\Helpers;
 use Shopify\App\Internal\Utils\Headers;
 use Shopify\App\Internal\Utils\Encoding;
 use Shopify\App\Internal\Utils\Request;
+use Shopify\App\Internal\Utils\Shop;
 use Shopify\App\Types\ResultForReq;
 use Shopify\App\Types\LogWithReq;
 use Shopify\App\Types\ResponseInfo;
@@ -50,7 +51,6 @@ class AppHomeParentRedirect
         ?string $target = null
     ): ResultForReq {
         $clientId = $config['clientId'] ?? '';
-        $shopDomain = "{$shop}.myshopify.com";
 
         // Validate request object
         $headers = $request['headers'] ?? null;
@@ -88,6 +88,26 @@ class AppHomeParentRedirect
                 )
             );
         }
+
+        // Validate shop is a valid shop name before building headers or returning it
+        if (!Shop::isValidShopName($shop)) {
+            return new ResultForReq(
+                ok: false,
+                shop: null,
+                log: new LogWithReq(
+                    code: 'invalid_shop',
+                    detail: "Shop was not a valid shop name (e.g., 'shop-name'). Respond 400 Bad Request using the provided response.",
+                    req: Request::redactForLog($request)
+                ),
+                response: new ResponseInfo(
+                    status: 400,
+                    body: 'Bad Request',
+                    headers: (object)[]
+                )
+            );
+        }
+
+        $shopDomain = "{$shop}.myshopify.com";
 
         // Default target to _top
         $target = $target ?? '_top';

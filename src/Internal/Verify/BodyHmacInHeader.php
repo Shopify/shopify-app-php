@@ -141,6 +141,7 @@ class BodyHmacInHeader
 
         // HMAC validation. An HMAC header with an invalid value is not a string, and matches no secret.
         $hmacValid = false;
+        $secretUsed = 'clientSecret';
         if (is_string($receivedHmac)) {
             // Try current secret first
             $calculatedHmac = base64_encode(hash_hmac('sha256', $body, $clientSecret, true));
@@ -150,6 +151,7 @@ class BodyHmacInHeader
             if (!$hmacValid && $oldClientSecret !== null && $oldClientSecret !== '') {
                 $calculatedHmacOld = base64_encode(hash_hmac('sha256', $body, $oldClientSecret, true));
                 $hmacValid = hash_equals($calculatedHmacOld, $receivedHmac);
+                $secretUsed = 'oldClientSecret';
             }
         }
 
@@ -204,7 +206,8 @@ class BodyHmacInHeader
             log: new LogWithReq(
                 code: 'verified',
                 detail: "{$requestType} request verified successfully. Respond 200 OK using the provided response.",
-                req: Request::redactForLog($req)
+                req: Request::redactForLog($req),
+                secretUsed: $secretUsed
             ),
             response: new ResponseInfo(
                 status: 200,
@@ -215,11 +218,14 @@ class BodyHmacInHeader
     }
 
     /**
-     * Whether the body, after leading JSON whitespace, is a JSON object.
+     * Whether the body is a JSON object that starts with "{".
+     *
+     * Shopify sends these bodies as a JSON object with nothing before the "{".
+     * The other strings that the client secret signs do not start with "{".
      */
     private static function isJsonObjectBody(string $body): bool
     {
-        if (!str_starts_with(ltrim($body, " \t\n\r"), '{')) {
+        if (!str_starts_with($body, '{')) {
             return false;
         }
         // Decoding without an assoc flag makes a JSON array an array, not an object.

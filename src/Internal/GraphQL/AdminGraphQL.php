@@ -67,6 +67,16 @@ class AdminGraphQL
             );
         }
 
+        // The API version goes into the request URL, so a value passed in its
+        // place, such as an access token, must not be sent or logged.
+        if (preg_match('/^(?:[0-9]{4}-[0-9]{2}|unstable)$/D', $apiVersion) !== 1) {
+            return self::createErrorResponse(
+                'invalid_api_version',
+                "Expected API version to be like '2025-01', or 'unstable'",
+                400
+            );
+        }
+
         if (empty($query)) {
             return self::createErrorResponse(
                 'missing_query',
@@ -100,10 +110,12 @@ class AdminGraphQL
 
         while ($attempt <= $maxRetries) {
             try {
+                // Redirects can forward X-Shopify-Access-Token and the POST body.
                 $response = $client->post($endpoint, [
                     'headers' => $requestHeaders,
                     'json' => $requestBody,
                     'http_errors' => false,
+                    'allow_redirects' => false,
                 ]);
 
                 $statusCode = $response->getStatusCode();
@@ -125,6 +137,11 @@ class AdminGraphQL
                     'body' => $responseBody,
                     'headers' => empty($responseHeaders) ? (object)[] : $responseHeaders,
                 ];
+                $resLog = [
+                    'status' => $statusCode,
+                    'body' => $responseBody,
+                    'headers' => \Shopify\App\Internal\Utils\Request::redactHeadersForLog($responseHeaders),
+                ];
 
                 // Handle 200 success (but check for GraphQL errors)
                 if ($statusCode === 200) {
@@ -136,7 +153,7 @@ class AdminGraphQL
                         'code' => 'graphql_errors',
                         'detail' => 'GraphQL request returned errors',
                         'req' => $req,
-                        'res' => $res,
+                        'res' => $resLog,
                         ];
                         return new GQLResult(
                             ok: false,
@@ -161,7 +178,7 @@ class AdminGraphQL
                     'code' => 'success',
                     'detail' => 'GraphQL request successful. Proceed with business logic.',
                     'req' => $req,
-                    'res' => $res,
+                    'res' => $resLog,
                     ];
                     return new GQLResult(
                         ok: true,
@@ -183,7 +200,7 @@ class AdminGraphQL
 
                 // Handle 401 unauthorized
                 if ($statusCode === 401) {
-                    return self::handle401Response($invalidTokenResponse, $req, $res);
+                    return self::handle401Response($invalidTokenResponse, $req, $resLog);
                 }
 
                 // Handle 429 rate limit
@@ -193,7 +210,7 @@ class AdminGraphQL
                         'code' => 'rate_limited_retry',
                         'detail' => "Rate limited. Retrying after {$retryAfter} seconds (attempt " . ($attempt + 1) . " of " . ($maxRetries + 1) . ").",
                         'req' => $req,
-                        'res' => $res,
+                        'res' => $resLog,
                     ];
                     sleep((int) $retryAfter);
                     $attempt++;
@@ -205,7 +222,7 @@ class AdminGraphQL
                         'code' => 'rate_limited',
                         'detail' => 'Max retries reached after rate limiting. Return 429 Too Many Requests.',
                         'req' => $req,
-                        'res' => $res,
+                        'res' => $resLog,
                     ];
                     return new GQLResult(
                         ok: false,
@@ -234,7 +251,7 @@ class AdminGraphQL
                         'code' => "http_error_{$statusCode}_retry",
                         'detail' => "HTTP {$statusCode} error. Retrying with exponential backoff (attempt " . ($attempt + 1) . " of " . ($maxRetries + 1) . ").",
                         'req' => $req,
-                        'res' => $res,
+                        'res' => $resLog,
                     ];
                     usleep((int)($delay * 1000000));
                     $attempt++;
@@ -247,7 +264,7 @@ class AdminGraphQL
                         'code' => "http_error_{$statusCode}",
                         'detail' => 'Max retries reached for transient error. Return ' . $statusCode . ' ' . self::getStatusText($statusCode) . '.',
                         'req' => $req,
-                        'res' => $res,
+                        'res' => $resLog,
                     ];
                     return new GQLResult(
                         ok: false,
@@ -283,7 +300,7 @@ class AdminGraphQL
                                 'code' => 'http_error_400',
                                 'detail' => 'GraphQL query syntax is invalid. Do not retry.',
                                 'req' => $req,
-                                'res' => $res,
+                                'res' => $resLog,
                             ]
                         ],
                         response: new ResponseInfo(
@@ -309,7 +326,7 @@ class AdminGraphQL
                                 'code' => 'http_error_403',
                                 'detail' => 'Access token lacks required permissions. Do not retry.',
                                 'req' => $req,
-                                'res' => $res,
+                                'res' => $resLog,
                             ]
                         ],
                         response: new ResponseInfo(
@@ -335,7 +352,7 @@ class AdminGraphQL
                             'code' => "http_error_{$statusCode}",
                             'detail' => "HTTP error {$statusCode}",
                             'req' => $req,
-                            'res' => $res,
+                            'res' => $resLog,
                         ]
                     ],
                     response: new ResponseInfo(

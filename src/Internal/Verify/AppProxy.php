@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Shopify\App\Internal\Verify;
 
 use Shopify\App\Internal\Utils\Request;
+use Shopify\App\Internal\Utils\Shop;
 use Shopify\App\Types\ResultWithLoggedInCustomerId;
 use Shopify\App\Types\LogWithReq;
 use Shopify\App\Types\ResponseInfo;
@@ -15,6 +16,9 @@ use Shopify\App\Types\ResponseInfo;
  */
 class AppProxy
 {
+    // Shopify adds these to every App Proxy request, each one time
+    private const SHOPIFY_PARAMS = ['logged_in_customer_id', 'path_prefix', 'shop', 'timestamp'];
+
     public static function verify(array $req, array $config): ResultWithLoggedInCustomerId
     {
         // Validate request object
@@ -97,6 +101,27 @@ class AppProxy
             );
         }
 
+        // Reject requests that repeat a param that Shopify adds one time
+        foreach (self::SHOPIFY_PARAMS as $name) {
+            if (is_array($params[$name] ?? null)) {
+                return new ResultWithLoggedInCustomerId(
+                    ok: false,
+                    shop: null,
+                    loggedInCustomerId: null,
+                    log: new LogWithReq(
+                        code: 'repeated_parameter',
+                        detail: 'Request repeats a query parameter that Shopify adds one time. Respond 401 Unauthorized using the provided response.',
+                        req: Request::redactForLog($req)
+                    ),
+                    response: new ResponseInfo(
+                        status: 401,
+                        body: 'Unauthorized',
+                        headers: (object)[]
+                    )
+                );
+            }
+        }
+
         // Check for missing timestamp
         if (!isset($params['timestamp'])) {
             return new ResultWithLoggedInCustomerId(
@@ -117,8 +142,9 @@ class AppProxy
         }
 
         // Check timestamp is valid and not too old (prevents replay attacks)
-        // Validate that timestamp is a numeric string
-        if (!is_numeric($params['timestamp'])) {
+        // Shopify sends the timestamp as ASCII digits. is_numeric also accepts
+        // a sign, a decimal point, an exponent and surrounding whitespace.
+        if (preg_match('/^[0-9]+$/D', $params['timestamp']) !== 1) {
             return new ResultWithLoggedInCustomerId(
                 ok: false,
                 shop: null,
@@ -184,14 +210,36 @@ class AppProxy
         // Generate param string
         $paramString = self::generateParamString($params);
 
+        // The signed string joins the key=value entries with no separator, so text
+        // in other params can stand in for a param that Shopify adds.
+        if (!self::shopifyParamsUnambiguous($paramString, $params)) {
+            return new ResultWithLoggedInCustomerId(
+                ok: false,
+                shop: null,
+                loggedInCustomerId: null,
+                log: new LogWithReq(
+                    code: 'ambiguous_parameter',
+                    detail: 'The signed string can be split into query parameters in more than one way. Respond 401 Unauthorized using the provided response.',
+                    req: Request::redactForLog($req)
+                ),
+                response: new ResponseInfo(
+                    status: 401,
+                    body: 'Unauthorized',
+                    headers: (object)[]
+                )
+            );
+        }
+
         // Try current secret first
         $calculatedHmac = hash_hmac('sha256', $paramString, $clientSecret);
         $signatureValid = hash_equals($calculatedHmac, $receivedSignature);
+        $secretUsed = 'clientSecret';
 
         // If current secret fails and old secret is provided, try old secret
         if (!$signatureValid && $oldClientSecret !== null && $oldClientSecret !== '') {
             $calculatedHmacOld = hash_hmac('sha256', $paramString, $oldClientSecret);
             $signatureValid = hash_equals($calculatedHmacOld, $receivedSignature);
+            $secretUsed = 'oldClientSecret';
         }
 
         if (!$signatureValid) {
@@ -212,11 +260,50 @@ class AppProxy
             );
         }
 
+        // The signed string does not mark where a value ends, so reject a shop
+        // that is not exactly a shop domain
+        if (isset($params['shop']) && !Shop::isValidShopDomain($params['shop'])) {
+            return new ResultWithLoggedInCustomerId(
+                ok: false,
+                shop: null,
+                loggedInCustomerId: null,
+                log: new LogWithReq(
+                    code: 'invalid_shop',
+                    detail: 'The `shop` query parameter is not a valid shop domain. Respond 401 Unauthorized using the provided response.',
+                    req: Request::redactForLog($req)
+                ),
+                response: new ResponseInfo(
+                    status: 401,
+                    body: 'Unauthorized',
+                    headers: (object)[]
+                )
+            );
+        }
+
         // Extract shop by removing .myshopify.com suffix from shop param
         $shopDomain = $params['shop'] ?? '';
         $shop = str_replace('.myshopify.com', '', $shopDomain);
         if (empty($shop)) {
             $shop = null;
+        }
+
+        // For the same reason, reject a customer ID that is not empty or all digits
+        if (preg_match('/^[0-9]*$/D', $params['logged_in_customer_id'] ?? '') !== 1) {
+            return new ResultWithLoggedInCustomerId(
+                ok: false,
+                shop: null,
+                loggedInCustomerId: null,
+                log: new LogWithReq(
+                    code: 'invalid_logged_in_customer_id',
+                    detail: 'The `logged_in_customer_id` query parameter is not empty or all digits. Respond 401 Unauthorized using the provided response.',
+                    req: Request::redactForLog($req)
+                ),
+                response: new ResponseInfo(
+                    status: 401,
+                    body: 'Unauthorized',
+                    headers: (object)[]
+                )
+            );
         }
 
         // Extract logged in customer ID
@@ -229,7 +316,8 @@ class AppProxy
             log: new LogWithReq(
                 code: 'verified',
                 detail: 'App Proxy request verified successfully. Proceed with business logic.',
-                req: Request::redactForLog($req)
+                req: Request::redactForLog($req),
+                secretUsed: $secretUsed
             ),
             response: new ResponseInfo(
                 status: 200,
@@ -248,6 +336,60 @@ class AppProxy
      * - Array values are comma-separated
      * - The complete key=value entries are sorted by their UTF-8 bytes
      */
+    /**
+     * Whether the names of the params that Shopify adds can be found in the
+     * signed string in only one way.
+     *
+     * Sorting puts those params in the order of SHOPIFY_PARAMS. A name that the
+     * request does not have must not occur at all. The names that it has must
+     * occur, in that order, in exactly one way.
+     */
+    private static function shopifyParamsUnambiguous(string $paramString, array $params): bool
+    {
+        $present = [];
+        foreach (self::SHOPIFY_PARAMS as $name) {
+            if (isset($params[$name])) {
+                $present[] = $name;
+            } elseif (str_contains($paramString, $name . '=')) {
+                return false;
+            }
+        }
+
+        if ($present === []) {
+            return true;
+        }
+
+        // $ways[$i] counts the ways to find the first $i names, in order, in the
+        // part of the string scanned so far. Two is enough to know the answer.
+        $ways = array_fill(0, count($present) + 1, 0);
+        $ways[0] = 1;
+
+        // A `shop=` that no valid shop domain follows cannot be the shop of a
+        // request that passes the shop check, so it is not counted. When the
+        // request's own shop is not a valid shop domain, every `shop=` is
+        // counted: that request is rejected in any case.
+        $onlyShopsWithADomain = Shop::isValidShopDomain($params['shop'] ?? null);
+
+        $pattern = '/(?=(' . implode('|', $present) . ')=)/';
+        if (preg_match_all($pattern, $paramString, $matches, PREG_OFFSET_CAPTURE) === false) {
+            return false;
+        }
+
+        foreach ($matches[1] as [$name, $offset]) {
+            if (
+                $name === 'shop'
+                && $onlyShopsWithADomain
+                && !Shop::startsWithValidShopDomain($paramString, $offset + strlen('shop='))
+            ) {
+                continue;
+            }
+            $index = array_search($name, $present, true);
+            $ways[$index + 1] = min($ways[$index + 1] + $ways[$index], 2);
+        }
+
+        return $ways[count($present)] === 1;
+    }
+
     private static function generateParamString(array $params): string
     {
         // Build the entries first: a sort of the keys alone puts `a=1` before

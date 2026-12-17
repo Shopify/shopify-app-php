@@ -101,7 +101,8 @@ class AdminUIExt
             // An Origin header with an invalid value is handled as missing.
             if (is_string($origin) && $origin && $origin !== $url) {
                 return new ResultWithExchangeableIdToken(
-                    ok: true,
+                    // A preflight carries no ID token, so it is not a verified request
+                    ok: false,
                     shop: null,
                     idToken: null,
                     userId: null,
@@ -174,6 +175,7 @@ class AdminUIExt
 
         // Try to verify with old secret first (if provided), then new secret
         $payload = null;
+        $matchedSecret = null;
         $verificationError = null;
 
         $secretsToTry = [];
@@ -184,12 +186,16 @@ class AdminUIExt
 
         foreach ($secretsToTry as $secret) {
             try {
+                if (!CompactJws::isValid($idToken)) {
+                    throw new Exception('ID token is not a compact JWS');
+                }
                 // Set leeway for clock tolerance (10 seconds)
                 JWT::$leeway = 10;
                 // We need to verify the audience claim for Admin UI Extension tokens.
                 // Decode first, then manually verify aud
                 $payload = JWT::decode($idToken, new Key($secret, 'HS256'));
                 $payload = json_decode(json_encode($payload), true); // Convert to array
+                $matchedSecret = $secret;
                 break; // Successfully decoded
             } catch (Exception | TypeError $e) {
                 $verificationError = $e;
@@ -298,7 +304,8 @@ class AdminUIExt
             log: new LogWithReq(
                 code: 'verified',
                 detail: 'Admin UI Extension request verified. Proceed with business logic.',
-                req: Request::redactForLog($req)
+                req: Request::redactForLog($req),
+                secretUsed: $matchedSecret === $clientSecret ? 'clientSecret' : 'oldClientSecret'
             ),
             response: new ResponseInfo(
                 status: 200,
