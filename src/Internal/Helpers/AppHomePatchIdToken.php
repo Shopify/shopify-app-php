@@ -67,14 +67,52 @@ class AppHomePatchIdToken
         }
 
         $urlParts = parse_url($url);
-        $query = $urlParts['query'] ?? '';
-        parse_str($query, $queryParams);
+        $query = is_array($urlParts) ? ($urlParts['query'] ?? '') : '';
 
-        $shop = $queryParams['shop'] ?? '';
-        $shopifyReload = $queryParams['shopify-reload'] ?? '';
+        // Parse raw query pairs so exact decoded names, blank values, and duplicates
+        // are preserved without parse_str() key rewriting or last-wins overwriting.
+        $queryParams = [];
+        if ($query !== '') {
+            foreach (explode('&', $query) as $pair) {
+                if ($pair === '') {
+                    continue;
+                }
+
+                if (strpos($pair, '=') !== false) {
+                    [$key, $value] = explode('=', $pair, 2);
+                    $key = urldecode($key);
+                    $value = urldecode($value);
+                } else {
+                    $key = urldecode($pair);
+                    $value = '';
+                }
+
+                $queryParams[$key][] = $value;
+            }
+        }
+
+        $shopValues = $queryParams['shop'] ?? [];
+        if (count($shopValues) > 1) {
+            return new AppHomePatchIdTokenResult(
+                ok: false,
+                shop: null,
+                log: new LogWithReq(
+                    code: 'invalid_shop',
+                    detail: 'Shop parameter in request URL query string must appear only once. Respond 400 Bad Request using the provided response.',
+                    req: Request::redactForLog($request)
+                ),
+                response: new ResponseInfo(
+                    status: 400,
+                    body: 'Bad Request',
+                    headers: (object)[]
+                )
+            );
+        }
+
+        $shop = $shopValues[0] ?? '';
 
         // Check for missing shop
-        if (empty($shop)) {
+        if ($shop === '') {
             return new AppHomePatchIdTokenResult(
                 ok: false,
                 shop: null,
@@ -108,14 +146,51 @@ class AppHomePatchIdToken
             );
         }
 
+        $shopifyReloadValues = $queryParams['shopify-reload'] ?? [];
+        if (count($shopifyReloadValues) > 1) {
+            return new AppHomePatchIdTokenResult(
+                ok: false,
+                shop: null,
+                log: new LogWithReq(
+                    code: 'invalid_shopify_reload',
+                    detail: 'shopify-reload parameter in request URL query string must appear only once. Respond 400 Bad Request using the provided response.',
+                    req: Request::redactForLog($request)
+                ),
+                response: new ResponseInfo(
+                    status: 400,
+                    body: 'Bad Request',
+                    headers: (object)[]
+                )
+            );
+        }
+
+        $shopifyReload = $shopifyReloadValues[0] ?? '';
+
         // Check for missing shopify-reload
-        if (empty($shopifyReload)) {
+        if ($shopifyReload === '') {
             return new AppHomePatchIdTokenResult(
                 ok: false,
                 shop: null,
                 log: new LogWithReq(
                     code: 'missing_shopify_reload',
                     detail: 'shopify-reload parameter is required in request URL query string but was not provided. Respond 400 Bad Request using the provided response.',
+                    req: Request::redactForLog($request)
+                ),
+                response: new ResponseInfo(
+                    status: 400,
+                    body: 'Bad Request',
+                    headers: (object)[]
+                )
+            );
+        }
+
+        if (!AppHomeRedirect::isValidRelativeUrl($shopifyReload)) {
+            return new AppHomePatchIdTokenResult(
+                ok: false,
+                shop: null,
+                log: new LogWithReq(
+                    code: 'invalid_shopify_reload',
+                    detail: 'shopify-reload parameter in request URL query string is not a safe root-relative path. Respond 400 Bad Request using the provided response.',
                     req: Request::redactForLog($request)
                 ),
                 response: new ResponseInfo(

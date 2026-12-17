@@ -19,4 +19,19 @@ readonly class ClientCredentialsAccessToken
         public ?array $user,  // Always null for client credentials
     ) {
     }
+
+    /**
+     * What print_r() and var_dump() show. The access token is shown as [REDACTED].
+     */
+    public function __debugInfo(): array
+    {
+        return [
+            'accessMode' => $this->accessMode,
+            'shop' => $this->shop,
+            'token' => '[REDACTED]',
+            'expires' => $this->expires,
+            'scope' => $this->scope,
+            'user' => $this->user,
+        ];
+    }
 }

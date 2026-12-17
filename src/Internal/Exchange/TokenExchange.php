@@ -272,10 +272,12 @@ class TokenExchange
 
         while ($attempt <= $maxRetries) {
             try {
+                // Redirects can forward credentials in the POST body.
                 $response = $client->post($tokenEndpoint, [
                     'headers' => $requestHeaders,
                     'json' => $requestBody,
-                    'http_errors' => false // Don't throw exceptions on error status codes
+                    'http_errors' => false, // Don't throw exceptions on error status codes
+                    'allow_redirects' => false
                 ]);
 
                 $statusCode = $response->getStatusCode();
@@ -291,7 +293,7 @@ class TokenExchange
                 }
                 $resObj = [
                     'status' => $statusCode,
-                    'headers' => empty($responseHeaders) ? (object)[] : $responseHeaders,
+                    'headers' => \Shopify\App\Internal\Utils\Request::redactHeadersForLog($responseHeaders),
                     'body' => \Shopify\App\Internal\Utils\Request::redactResponseBodyForLog($responseBody)
                 ];
 
@@ -346,6 +348,11 @@ class TokenExchange
                             headers: ['Content-Type' => 'application/json']
                         )
                     );
+                }
+
+                // Redirects and proxy errors may have empty or non-JSON bodies.
+                if (!is_array($responseData)) {
+                    $responseData = [];
                 }
 
                 // Handle error responses
@@ -462,7 +469,7 @@ class TokenExchange
 
     private static function handleErrorResponse(array $responseData, string $shop, ?array $invalidTokenResponse, array $httpLogs, array $reqObj, array $resObj): TokenExchangeResult
     {
-        $error = $responseData['error'] ?? 'unknown_error';
+        $error = is_string($responseData['error'] ?? null) ? $responseData['error'] : 'unknown_error';
 
         // Handle invalid_subject_token
         if ($error === 'invalid_subject_token') {

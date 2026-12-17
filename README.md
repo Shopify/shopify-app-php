@@ -196,6 +196,8 @@ $shopify = new ShopifyApp(
 
 **Do** set `oldClientSecret` while rotating a secret, then remove it once the rotation is complete.
 
+**Do** check `$result->log->secretUsed` on verified requests to know when the rotation is complete. It is `'oldClientSecret'` when a request matched the old secret. Once no request reports it, remove `oldClientSecret`.
+
 **Don't** roll a secret without it. If you swap the secret in one step, in-flight requests signed with the previous secret will fail verification.
 
 ### Converting a request
@@ -248,11 +250,22 @@ CodeIgniter Example:
 ```php
 function requestToShopifyReq($request)
 {
+    // CodeIgniter gives each header as an object. Pass its value.
+    $headers = [];
+    foreach ($request->headers() as $name => $header) {
+        $headers[$name] = $header->getValue();
+    }
+
+    // The query string as Shopify sent it. $_GET drops repeated params.
+    $query = $request->getServer('QUERY_STRING') ?? '';
+
     return [
-        'method' => $request->getMethod(),
-        'headers' => $request->headers(),
-        'url' => current_url() . '?' . http_build_query($_GET),
-        'body' => $request->getBody(),
+        // CodeIgniter versions before 4.5 return the method in lower case
+        'method' => strtoupper($request->getMethod()),
+        'headers' => $headers,
+        'url' => current_url() . ($query !== '' ? '?' . $query : ''),
+        // getBody() returns null when the request has no body
+        'body' => $request->getBody() ?? '',
     ];
 }
 ```
@@ -264,6 +277,7 @@ Your app must convert the package's concept of a Response to the framework's con
 - `code`: A short string describing the situation
 - `detail`: Copy describing the state of the request and what you should do next.
 - `req`: The Req that was passed to the function.
+- `secretUsed`: On a verified request, the secret that matched: `'clientSecret'` or `'oldClientSecret'`. `null` otherwise.
 
 We recommend logging this information to help you debug.
 
@@ -336,7 +350,7 @@ Common properties (all verify functions):
 | --- | --- | --- |
 | `ok` | Boolean indicating if the request passed verification. Respond with the Response if `false` | No |
 | `shop` | The shop sub domain (e.g: `test-shop`, for `test-shop.myshopify.com`). `null` when verification fails. The package parses it according to the request type. Always use this value. See [Getting the shop](#getting-the-shop). | Yes |
-| `log` | Object containing `code`, `detail`, and `req` for debugging and monitoring. | No |
+| `log` | Object containing `code`, `detail`, `req`, and `secretUsed` for debugging and monitoring. | No |
 | `response` | Pre-built HTTP response with `status`, `body`, and `headers`. Return this when `ok` is `false`. Carries required security headers. Return it as-is. | No |
 
 Properties for Exchangeable ID Token Requests (`verifyAppHomeReq`, `verifyAdminUIExtReq`, `verifyPosUIExtReq`):
@@ -558,6 +572,12 @@ POS UI extensions do not need the app home patch id token route. They do not nee
 ### Navigating inside and outside the App Home iframe
 
 App Home renders inside a cross-origin iframe. Because of this, ordinary links and redirects need care: the iframe cannot rely on cookies, and every authenticated request needs a session token. Use the helpers below rather than building redirects by hand.
+
+The redirect helpers, `appHomeParentRedirect` and `appHomeRedirect`, do not verify the request. In their result, `ok` is `true` when the redirect response was built, and `shop` is the value you passed in. Neither one tells you who sent the request.
+
+**Do** call `verifyAppHomeReq` first, and pass `shop` from its result to the redirect helper.
+
+**Don't** pass a shop that you read from the URL or the request body, and don't use the redirect helper's `ok` or `shop` to decide which shop a request is for.
 
 #### Redirecting outside the App Home iframe
 

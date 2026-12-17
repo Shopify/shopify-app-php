@@ -69,6 +69,20 @@ class ShopifyApp
         ];
     }
 
+    /**
+     * What print_r() and var_dump() show for the app. The client secrets are left out.
+     */
+    public function __debugInfo(): array
+    {
+        return [
+            'config' => [
+                'clientId' => $this->config['clientId'],
+                'clientSecret' => '[REDACTED]',
+                'oldClientSecret' => $this->config['oldClientSecret'] === null ? null : '[REDACTED]',
+            ],
+        ];
+    }
+
     public function verifyWebhookReq(array $req): ResultForReq
     {
         return Webhook::verify($req, $this->config);

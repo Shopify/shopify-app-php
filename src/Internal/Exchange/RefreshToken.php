@@ -215,15 +215,20 @@ class RefreshToken
 
         while ($attempt <= $maxRetries) {
             try {
+                // Redirects can forward credentials in the POST body.
                 $response = $client->post($tokenEndpoint, [
                     'headers' => $requestHeaders,
                     'json' => $requestBody,
-                    'http_errors' => false
+                    'http_errors' => false,
+                    'allow_redirects' => false
                 ]);
 
                 $statusCode = $response->getStatusCode();
                 $responseBody = (string) $response->getBody();
-                $responseData = json_decode($responseBody, true) ?? [];
+                $responseData = json_decode($responseBody, true);
+                if (!is_array($responseData)) {
+                    $responseData = [];
+                }
                 $responseHeaders = [];
                 foreach ($response->getHeaders() as $name => $values) {
                     $responseHeaders[$name] = implode(', ', $values);
@@ -238,7 +243,7 @@ class RefreshToken
                 ]);
                 $resLog = [
                     'status' => $statusCode,
-                    'headers' => $responseHeaders,
+                    'headers' => \Shopify\App\Internal\Utils\Request::redactHeadersForLog($responseHeaders),
                     'body' => ''  // Don't log sensitive body
                 ];
 
@@ -388,7 +393,7 @@ class RefreshToken
 
     private static function handleErrorResponse(array $responseData, string $shop, array $httpLogs, array $reqLog, array $resLog): TokenExchangeResult
     {
-        $error = $responseData['error'] ?? 'unknown_error';
+        $error = is_string($responseData['error'] ?? null) ? $responseData['error'] : 'unknown_error';
 
         // Handle invalid_grant
         if ($error === 'invalid_grant') {

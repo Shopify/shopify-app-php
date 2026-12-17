@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0]
+
+### Minor Changes
+
+- The `log` of every `verify*` result now has a `secretUsed` property. On a verified request it is `'clientSecret'` or `'oldClientSecret'`, whichever secret matched, and `null` otherwise. Use it to see when requests stop using `oldClientSecret` during a secret rotation.
+
+### Patch Changes
+
+Harden request validation:
+
+- `verifyCheckoutUIExtReq` and `verifyCustomerAccountUIExtReq` now return a 401 `invalid_id_token` response for session tokens from other surfaces.
+- `verifyWebhookReq` and `verifyFlowActionReq` now return the 401 `invalid_body` response when the body has whitespace before the opening `{`.
+- `verifyAppHomeReq`, `verifyAdminUIExtReq`, `verifyPosUIExtReq`, `verifyCheckoutUIExtReq`, and `verifyCustomerAccountUIExtReq` are now stricter when validating ID tokens.
+- `verifyAdminUIExtReq`, `verifyPosUIExtReq`, `verifyCheckoutUIExtReq`, and `verifyCustomerAccountUIExtReq` now return `ok: false` for a CORS preflight (`OPTIONS`) request, because the intent is that your app should send back the response returned with the result.
+- The patch ID token redirect of `verifyAppHomeReq` now leaves out a `shopify-reload` param that came with the request, and an `id_token` or `shopify-reload` param that has no `=` after its name. When a request repeats `id_token`, it now verifies the first one.
+- `appHomePatchIdToken` now returns a 400 response when `shopify-reload` is not a safe root-relative path (matching `appHomeRedirect`), or when the `shop` or `shopify-reload` params are not safe.
+- `verifyAppProxyReq` now returns a 401 response when `timestamp` is not a timestamp and when a request's query parameters have more than one place where `logged_in_customer_id=`, `path_prefix=`, `shop=`, and `timestamp=` could start. It also returns a 401 response when `shop` is not a valid shop domain, or when `logged_in_customer_id` is not empty or all digits. A parameter of your own whose name ends in one of those names is accepted unless it sorts where it could be read as that parameter: `customer_timestamp=1` is accepted, and `start_timestamp=1`, which sorts between `shop` and `timestamp`, is not. A `shop=` counts only when a shop domain follows it, so `q=workshop=woodworking` is accepted. If your storefront sends a parameter that is rejected through the App Proxy, rename it.
+
+Improve redaction:
+
+- The requests in `log` and `httpLogs` now redact credentials in nested JSON and form-encoded bodies, sensitive URL params whose names are percent-encoded, and headers that could contain sensitive values. They now replace a JSON body that can't be parsed and may name a credential, such as one that is cut short, with `[REDACTED]`, as do the responses in `httpLogs`. They redact sensitive headers passed as an object that can be iterated, such as a `HeaderBag`. A request whose `headers` is a list now gets a response instead of raising `TypeError`. They also redact sensitive URL params in the URL of a `Referer` header.
+- `verifyAppHomeReq` removes sensitive URL params from its patch ID token redirect, and reads the ID token only from a URL param whose decoded name is exactly `id_token`, so a name such as `id.token` no longer counts.
+- `print_r()` and `var_dump()` of a `ShopifyApp` or an `AppConfig` no longer show `clientSecret` and `oldClientSecret`, and of an access token or ID token object no longer show its tokens. They show `[REDACTED]` in their place. Read the properties to get the values.
+
+Misc changes:
+
+- The CodeIgniter `requestToShopifyReq` example in the README now passes header values as strings and the query string as Shopify sent it. With the earlier example, every request failed verification. If you copied it, update your copy.
+- `adminGraphQLRequest` now returns a 400 `invalid_api_version` response, and sends no request, unless `apiVersion` is four digits, a hyphen, and two digits (e.g., `2025-01`), or `unstable`.
+- `appHomeRedirect` and `appHomeParentRedirect` now return a 400 `invalid_shop` response when `shop` is not a valid shop name. Pass the shop value directly from `verifyAppHomeReq()`.
+- `exchangeUsingTokenExchange`, `refreshTokenExchangedAccessToken`, and `adminGraphQLRequest` no longer follow HTTP redirects. Unsuccessful `exchangeUsingTokenExchange` and `refreshTokenExchangedAccessToken` responses whose bodies are empty, HTML, or non-object JSON now return the documented error result instead of raising `TypeError`.
+
 ## [1.1.1]
 
 - Strengthen request verification for App Home, Admin and POS UI extensions, webhooks, and Flow actions.

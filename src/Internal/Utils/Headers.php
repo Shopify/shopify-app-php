@@ -34,7 +34,8 @@ class Headers
     {
         $valuesByName = [];
         foreach ($headers as $key => $value) {
-            $valuesByName[strtolower($key)][] = $value;
+            // A list has integer keys
+            $valuesByName[strtolower((string) $key)][] = $value;
         }
 
         $normalized = [];

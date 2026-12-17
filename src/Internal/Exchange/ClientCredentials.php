@@ -132,7 +132,7 @@ class ClientCredentials
             }
             $resObj = [
                 'status' => $statusCode,
-                'headers' => empty($responseHeaders) ? (object)[] : $responseHeaders,
+                'headers' => \Shopify\App\Internal\Utils\Request::redactHeadersForLog($responseHeaders),
                 'body' => \Shopify\App\Internal\Utils\Request::redactResponseBodyForLog($responseBody)
             ];
 

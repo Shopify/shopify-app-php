@@ -82,7 +82,8 @@ class NonExchangeableIdToken
             // An Origin header with an invalid value is handled as missing.
             if (is_string($origin) && $origin && $origin !== $url) {
                 return new ResultWithNonExchangeableIdToken(
-                    ok: true,
+                    // A preflight carries no ID token, so it is not a verified request
+                    ok: false,
                     shop: null,
                     idToken: null,
                     log: new LogWithReq(
@@ -147,6 +148,7 @@ class NonExchangeableIdToken
 
         // Try to verify with old secret first (if provided), then new secret
         $payload = null;
+        $matchedSecret = null;
         $verificationError = null;
 
         $secretsToTry = [];
@@ -157,10 +159,14 @@ class NonExchangeableIdToken
 
         foreach ($secretsToTry as $secret) {
             try {
+                if (!CompactJws::isValid($idToken)) {
+                    throw new Exception('ID token is not a compact JWS');
+                }
                 // Set leeway for clock tolerance (10 seconds)
                 JWT::$leeway = 10;
                 $payload = JWT::decode($idToken, new Key($secret, 'HS256'));
                 $payload = json_decode(json_encode($payload), true); // Convert to array
+                $matchedSecret = $secret;
                 break; // Successfully decoded
             } catch (Exception | TypeError $e) {
                 $verificationError = $e;
@@ -215,6 +221,28 @@ class NonExchangeableIdToken
             );
         }
 
+        // The shop's admin issues the ID tokens for App Home, Admin UI Extension and
+        // POS UI Extension requests, with the same client secret and aud. Their sub
+        // claim is a staff user, not a customer.
+        $issuer = $payload['iss'] ?? null;
+        if (is_string($issuer) && str_ends_with($issuer, '/admin')) {
+            return new ResultWithNonExchangeableIdToken(
+                ok: false,
+                shop: null,
+                idToken: null,
+                log: new LogWithReq(
+                    code: 'invalid_id_token',
+                    detail: 'ID token verification failed. Respond 401 Unauthorized using the provided response.',
+                    req: Request::redactForLog($req)
+                ),
+                response: new ResponseInfo(
+                    status: 401,
+                    body: 'Unauthorized',
+                    headers: (object)[]
+                )
+            );
+        }
+
         // Extract shop from dest claim
         $dest = $payload['dest'] ?? '';
         $shop = str_replace(['.myshopify.com', 'https://'], '', $dest);
@@ -230,7 +258,8 @@ class NonExchangeableIdToken
             log: new LogWithReq(
                 code: 'verified',
                 detail: "{$requestType} request verified. Proceed with business logic.",
-                req: Request::redactForLog($req)
+                req: Request::redactForLog($req),
+                secretUsed: $matchedSecret === $clientSecret ? 'clientSecret' : 'oldClientSecret'
             ),
             response: new ResponseInfo(
                 status: 200,

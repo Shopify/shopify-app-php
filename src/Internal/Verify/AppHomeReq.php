@@ -22,21 +22,51 @@ use Shopify\App\Types\ResponseInfo;
 class AppHomeReq
 {
     /**
-     * Remove a query parameter from a raw query string.
+     * Remove the id_token and shopify-reload parameters from a raw query string.
      *
-     * Operates on the raw query string with a regex rather than parsing into
-     * native data structures. This avoids the destructive transformations that
+     * Operates on the raw query string rather than parsing into native data
+     * structures. This avoids the destructive transformations that
      * parse_str() applies (e.g. converting bracket-notation keys like ids[0]
      * into nested arrays) and preserves the original encoding exactly.
      *
+     * A pair is removed when its decoded name is one of the two, so a
+     * percent-encoded name and a name with no "=" after it are removed too.
+     *
      * @param string $query Raw query string without leading '?'
-     * @param string $param Parameter name to remove
-     * @return string Query string with the parameter removed
+     * @return string Query string with the parameters removed
      */
-    private static function removeQueryParam(string $query, string $param): string
+    private static function removePatchIdTokenParams(string $query): string
     {
-        $cleaned = preg_replace('/(?:^|&)' . preg_quote($param, '/') . '=[^&]*/', '', $query);
-        return ltrim($cleaned, '&');
+        $kept = array_filter(
+            explode('&', $query),
+            static fn (string $pair): bool => !in_array(
+                urldecode(explode('=', $pair, 2)[0]),
+                ['id_token', 'shopify-reload'],
+                true
+            )
+        );
+        return implode('&', $kept);
+    }
+
+    /**
+     * Read a query parameter from a raw query string.
+     *
+     * Compares the decoded name, as removePatchIdTokenParams() does. parse_str() also
+     * rewrites names such as "id.token" to "id_token".
+     *
+     * @param string $query Raw query string without leading '?'
+     * @param string $param Parameter name to read
+     * @return string The decoded value of the first matching parameter, or '' when there is none
+     */
+    private static function queryParam(string $query, string $param): string
+    {
+        foreach (explode('&', $query) as $pair) {
+            $parts = explode('=', $pair, 2);
+            if (urldecode($parts[0]) === $param) {
+                return urldecode($parts[1] ?? '');
+            }
+        }
+        return '';
     }
 
     /**
@@ -50,7 +80,7 @@ class AppHomeReq
      */
     private static function buildPatchIdTokenRedirect(array $urlParts, string $path, string $rawQuery, string $appHomePatchIdTokenPath, array $req): ResultWithExchangeableIdToken
     {
-        $cleanQuery = self::removeQueryParam($rawQuery, 'id_token');
+        $cleanQuery = self::removePatchIdTokenParams($rawQuery);
         $reloadPath = $path . ($cleanQuery ? '?' . $cleanQuery : '');
 
         // Build patch id token URL with shopify-reload parameter
@@ -175,7 +205,6 @@ class AppHomeReq
         $urlParts = parse_url($url);
         $path = $urlParts['path'] ?? '';
         $query = $urlParts['query'] ?? '';
-        parse_str($query, $queryParams);
 
         // A present Authorization header decides the request type, whatever its value.
         // An empty or invalid value fails the Bearer check below.
@@ -187,7 +216,7 @@ class AppHomeReq
         // If no Authorization header, check if this is a document request
         if (!$hasAuthorizationHeader) {
             // Document request - check for id_token
-            $idTokenParam = $queryParams['id_token'] ?? '';
+            $idTokenParam = self::queryParam($query, 'id_token');
 
             // If no id_token, redirect to patch ID token page
             if (empty($idTokenParam)) {
@@ -241,6 +270,7 @@ class AppHomeReq
         }
 
         $payload = null;
+        $matchedSecret = null;
         $verificationError = null;
 
         $secretsToTry = [];
@@ -251,10 +281,14 @@ class AppHomeReq
 
         foreach ($secretsToTry as $secret) {
             try {
+                if (!CompactJws::isValid($idToken)) {
+                    throw new Exception('ID token is not a compact JWS');
+                }
                 // Set leeway for clock tolerance (10 seconds)
                 JWT::$leeway = 10;
                 $payload = JWT::decode($idToken, new Key($secret, 'HS256'));
                 $payload = json_decode(json_encode($payload), true);
+                $matchedSecret = $secret;
                 break;
             } catch (Exception | TypeError $e) {
                 $verificationError = $e;
@@ -376,7 +410,7 @@ class AppHomeReq
         $invalidTokenResponse = null;
         if (!$hasAuthorizationHeader) {
             // Document request - build patch ID token URL
-            $cleanQuery = self::removeQueryParam($query, 'id_token');
+            $cleanQuery = self::removePatchIdTokenParams($query);
             $reloadPath = $path . ($cleanQuery ? '?' . $cleanQuery : '');
 
             $shopifyReload = 'shopify-reload=' . rawurlencode($reloadPath);
@@ -415,7 +449,8 @@ class AppHomeReq
             log: new LogWithReq(
                 code: 'verified',
                 detail: 'App Home request verified. Proceed with business logic.' . (!$hasAuthorizationHeader ? '  Include the headers in the provided response.' : ''),
-                req: Request::redactForLog($req)
+                req: Request::redactForLog($req),
+                secretUsed: $matchedSecret === $clientSecret ? 'clientSecret' : 'oldClientSecret'
             ),
             response: new ResponseInfo(
                 status: 200,

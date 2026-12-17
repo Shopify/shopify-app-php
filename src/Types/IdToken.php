@@ -15,4 +15,16 @@ readonly class IdToken
         public array $claims,
     ) {
     }
+
+    /**
+     * What print_r() and var_dump() show. The ID token is shown as [REDACTED].
+     */
+    public function __debugInfo(): array
+    {
+        return [
+            'exchangeable' => $this->exchangeable,
+            'token' => '[REDACTED]',
+            'claims' => $this->claims,
+        ];
+    }
 }

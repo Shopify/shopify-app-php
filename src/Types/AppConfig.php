@@ -12,4 +12,16 @@ readonly class AppConfig
         public ?string $oldClientSecret = null,
     ) {
     }
+
+    /**
+     * What print_r() and var_dump() show. The client secrets are shown as [REDACTED].
+     */
+    public function __debugInfo(): array
+    {
+        return [
+            'clientId' => $this->clientId,
+            'clientSecret' => '[REDACTED]',
+            'oldClientSecret' => $this->oldClientSecret === null ? null : '[REDACTED]',
+        ];
+    }
 }

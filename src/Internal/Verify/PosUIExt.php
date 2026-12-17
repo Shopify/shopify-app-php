@@ -101,7 +101,8 @@ class PosUIExt
             // An Origin header with an invalid value is handled as missing.
             if (is_string($origin) && $origin && $origin !== $url) {
                 return new ResultWithExchangeableIdToken(
-                    ok: true,
+                    // A preflight carries no ID token, so it is not a verified request
+                    ok: false,
                     shop: null,
                     idToken: null,
                     userId: null,
@@ -172,6 +173,7 @@ class PosUIExt
 
         // Try to verify with old secret first (if provided), then new secret
         $payload = null;
+        $matchedSecret = null;
         $verificationError = null;
 
         $secretsToTry = [];
@@ -182,10 +184,14 @@ class PosUIExt
 
         foreach ($secretsToTry as $secret) {
             try {
+                if (!CompactJws::isValid($idToken)) {
+                    throw new Exception('ID token is not a compact JWS');
+                }
                 // Set leeway for clock tolerance (10 seconds)
                 JWT::$leeway = 10;
                 $payload = JWT::decode($idToken, new Key($secret, 'HS256'));
                 $payload = json_decode(json_encode($payload), true); // Convert to array
+                $matchedSecret = $secret;
                 break; // Successfully decoded
             } catch (Exception | TypeError $e) {
                 $verificationError = $e;
@@ -283,7 +289,8 @@ class PosUIExt
             log: new LogWithReq(
                 code: 'verified',
                 detail: 'POS UI Extension request verified. Proceed with business logic.',
-                req: Request::redactForLog($req)
+                req: Request::redactForLog($req),
+                secretUsed: $matchedSecret === $clientSecret ? 'clientSecret' : 'oldClientSecret'
             ),
             response: new ResponseInfo(
                 status: 200,
