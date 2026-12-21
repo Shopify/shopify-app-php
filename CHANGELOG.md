@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0]
+
+- `ClientAssertion::create()` signs with an ML-DSA-65 private key as `ML-DSA-65`, the post-quantum algorithm that Shopify verifies. Use it for new keys. It needs PHP 8.4 or later with OpenSSL 3.5 or later, and adds no Composer dependency. On an older PHP it throws `RuntimeException`. ML-DSA-44 and ML-DSA-87 keys throw `InvalidArgumentException`.
+- RS256 keys and ES256 keys keep working. For a new key that cannot be ML-DSA-65, use an RSA key of 3072 bits or more.
+- Write a warning via `error_log()` once per CLI process, or once per server or worker pool on request-resetting runtimes such as PHP-FPM when the package can record that it already warned (in APCu, or in a private temp-directory state file); when it can't, those runtimes skip the warning rather than log it on every request, when `ShopifyApp` is initialized and the OpenSSL used by Guzzle (`curl_version()['ssl_version']` when Guzzle uses cURL, or `OPENSSL_VERSION_NUMBER` when it falls back to PHP streams) is older than 3.5. With an older OpenSSL, TLS connections to Shopify do not offer post-quantum key exchange (`X25519MLKEM768`). The package continues to work. To silence the warning, pass `opensslVersionWarning: false` to `ShopifyApp` or `AppConfig`. See [Post-quantum TLS and OpenSSL](README.md#post-quantum-tls-and-openssl).
+- Write a deprecation warning via `error_log()` for each deprecated key kind once per CLI process, or once per server or worker pool on request-resetting runtimes such as PHP-FPM when the package can record that it already warned (in APCu, or in a private temp-directory state file); when it can't, those runtimes skip the warning rather than log it on every request, when `ClientAssertion::create()` signs with an `ES256` (EC P-256) key or an RSA key shorter than 3072 bits (2048 to 3071 bits). Signing stays non-breaking and returns the same valid JWT while pointing developers to rotate to `ML-DSA-65` or an RSA key of at least 3072 bits. `ML-DSA-65` keys and RSA keys of 3072 bits or more emit no warning. To silence the warning, call `ClientAssertion::suppressDeprecationWarnings()`.
+
 ## [1.2.0]
 
 ### Minor Changes

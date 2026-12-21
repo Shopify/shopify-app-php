@@ -19,6 +19,7 @@ use Shopify\App\Internal\Exchange\TokenExchange;
 use Shopify\App\Internal\Exchange\RefreshToken;
 use Shopify\App\Internal\Exchange\ClientCredentials;
 use Shopify\App\Internal\GraphQL\AdminGraphQL;
+use Shopify\App\Internal\Utils\OpenSSL;
 use Shopify\App\Types\ResultForReq;
 use Shopify\App\Types\ResultWithNonExchangeableIdToken;
 use Shopify\App\Types\ResultWithExchangeableIdToken;
@@ -38,16 +39,25 @@ class ShopifyApp
     public function __construct(
         string|AppConfig $clientId,
         ?string $clientSecret = null,
-        ?string $oldClientSecret = null
+        ?string $oldClientSecret = null,
+        mixed $opensslVersionWarning = true
     ) {
+        if (!is_bool($opensslVersionWarning)) {
+            throw new \InvalidArgumentException(
+                'opensslVersionWarning must be a boolean'
+            );
+        }
+
         if ($clientId instanceof AppConfig) {
             $actualClientId = $clientId->clientId;
             $actualClientSecret = $clientId->clientSecret;
             $actualOldClientSecret = $clientId->oldClientSecret;
+            $actualOpensslVersionWarning = $clientId->opensslVersionWarning && $opensslVersionWarning;
         } else {
             $actualClientId = $clientId;
             $actualClientSecret = $clientSecret;
             $actualOldClientSecret = $oldClientSecret;
+            $actualOpensslVersionWarning = $opensslVersionWarning;
         }
 
         if (empty($actualClientId)) {
@@ -67,6 +77,10 @@ class ShopifyApp
             'clientSecret' => $actualClientSecret,
             'oldClientSecret' => $actualOldClientSecret === '' ? null : $actualOldClientSecret
         ];
+
+        if ($actualOpensslVersionWarning) {
+            OpenSSL::warnIfOlderThanPostQuantumFloor();
+        }
     }
 
     /**
