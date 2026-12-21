@@ -11,6 +11,7 @@ This package encodes the secure, correct way to build a Shopify app. Most of wha
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
 - [Requirements](#requirements)
+  - [Post-quantum TLS and OpenSSL](#post-quantum-tls-and-openssl)
 - [Features](#features)
 - [Principles](#principles)
 - [Start here (the green path)](#start-here-the-green-path)
@@ -48,8 +49,37 @@ composer require shopify/shopify-app-php
 ## Requirements
 
 - PHP 8.2 or higher
+- For post-quantum TLS to Shopify, PHP and libcurl linked with OpenSSL 3.5 or newer (see [Post-quantum TLS and OpenSSL](#post-quantum-tls-and-openssl))
 - firebase/php-jwt for JWT token handling
 - guzzlehttp/guzzle for HTTP requests
+- For ML-DSA-65 client assertions: PHP 8.4 or higher, and an `openssl` extension that loads OpenSSL 3.5 or higher. RS256 client assertions work on PHP 8.2.
+
+### Post-quantum TLS and OpenSSL
+
+This package sends HTTPS requests to Shopify with Guzzle, which uses PHP's `curl` extension when available (with SSL support), or falls back to PHP streams and the `openssl` extension. The package does not configure TLS groups by hand, so OpenSSL's defaults apply:
+
+- With OpenSSL 3.5 or newer, the TLS handshake offers the post-quantum hybrid key exchange `X25519MLKEM768`. Shopify's endpoints accept it.
+- With an older OpenSSL, the handshake offers only classical key exchange, such as `X25519`. A future quantum computer can decrypt it, including traffic recorded today.
+
+To check which TLS library your PHP runtime uses:
+
+```bash
+php -r 'echo (function_exists("curl_version") && ($v = curl_version()) && !empty($v["ssl_version"])) ? $v["ssl_version"] : (defined("OPENSSL_VERSION_TEXT") ? OPENSSL_VERSION_TEXT : "unknown"); echo PHP_EOL;'
+```
+
+When the active OpenSSL is older than 3.5, initializing `ShopifyApp` writes a warning via `error_log()` once per CLI process, or once per server or worker pool on request-resetting runtimes such as PHP-FPM when the package can record that it already warned (in APCu, or in a private temp-directory state file); when it can't, those runtimes skip the warning rather than log it on every request. The package continues to work with the older OpenSSL. To fix it, use PHP and libcurl linked with OpenSSL 3.5 or newer.
+
+To silence the warning, pass `opensslVersionWarning: false` to `ShopifyApp` (or to `AppConfig`):
+
+```php
+use Shopify\App\ShopifyApp;
+
+$shopify = new ShopifyApp(
+    clientId: getenv('SHOPIFY_API_KEY'),
+    clientSecret: getenv('SHOPIFY_API_SECRET'),
+    opensslVersionWarning: false,
+);
+```
 
 ## Features
 
@@ -71,7 +101,7 @@ Exchange:
 - `exchangeUsingTokenExchange`: Use Token Exchange to exchange an ID token for an access token
 - `exchangeUsingClientCredentials`: Get access tokens via client credentials, with your client secret or a client assertion
 - `refreshTokenExchangedAccessToken`: Refresh an access token that was created using Token Exchange. Checks if a token refresh can and should happen.
-- `ClientAssertion::create`: Sign one client assertion JWT with your own private key, for a client credentials request that does not use your client secret
+- `ClientAssertion::create`: Sign one client assertion JWT (ML-DSA-65 or RS256) with your own private key, for a client credentials request that does not use your client secret
 
 GraphQL:
 
@@ -975,10 +1005,43 @@ function getAccessTokenWithAssertion($shop, \OpenSSLAsymmetricKey $privateKey, s
 | `shop`            | The shop name (e.g., "test-shop"), not a domain or URL                                                  |
 | `clientId`        | Your app's client ID                                                                                     |
 | `kid`             | The identifier you registered for the public key                                                         |
-| `privateKey`      | A native `OpenSSLAsymmetricKey`: an RSA private key of 2048 bits or more (`RS256`), or an EC P-256 private key (`ES256`) |
+| `privateKey`      | A native `OpenSSLAsymmetricKey`. See the key table below                                                 |
 | `lifetimeSeconds` | Optional. An integer from 1 to 300. Defaults to 60                                                       |
 
-It returns the complete JWT string, or throws `InvalidArgumentException` for an invalid input or unsupported key, and `RuntimeException` when signing fails. It makes no HTTP request, and never logs or returns your key.
+It selects the algorithm from the key:
+
+| Key | Algorithm | Use it for |
+| --- | --- | --- |
+| ML-DSA-65 private key | `ML-DSA-65` | New keys. Post-quantum. Needs PHP 8.4 or higher with OpenSSL 3.5 or higher. |
+| RSA private key, 3072 bits or more | `RS256` | New keys, when your runtime cannot sign with ML-DSA-65. |
+| RSA private key, 2048 bits or more | `RS256` | Only keys that you registered before Shopify required 3072 bits. |
+| EC P-256 private key | `ES256` | Only keys that you already registered. Do not register a new EC key. |
+
+It returns the complete JWT string, or throws `InvalidArgumentException` for an invalid input or unsupported key (ML-DSA-44 and ML-DSA-87 keys included), and `RuntimeException` when signing fails or this PHP cannot sign with ML-DSA-65. It makes no HTTP request, never signs with another algorithm instead, and never logs or returns your key.
+
+To make an ML-DSA-65 key with the OpenSSL 3.5 command line, and the public key that you register for it as a JWK with a `kid`:
+
+```bash
+openssl genpkey -algorithm ML-DSA-65 -out private.pem  # Keep it in your secret manager.
+# The JWK "pub" is the last 1952 bytes of the DER public key, base64url-encoded.
+openssl pkey -in private.pem -pubout -outform DER | tail -c 1952 | basenc --base64url -w0 | tr -d '='
+```
+
+```json
+{ "kty": "AKP", "alg": "ML-DSA-65", "kid": "the-registered-key-id", "pub": "<the output above>" }
+```
+
+Load the key once with `openssl_pkey_get_private()`, and pass the key object to `ClientAssertion::create`.
+
+Signing with `ES256` or with an RSA key shorter than 3072 bits (2048 to 3071 bits) is deprecated: Shopify blocks registering new keys of those kinds, while existing registered keys keep working. `ClientAssertion::create` continues to return a valid signed JWT for them and writes a deprecation warning via `error_log()` for each deprecated key kind once per CLI process, or once per server or worker pool on request-resetting runtimes such as PHP-FPM when the package can record that it already warned (in APCu, or in a private temp-directory state file); when it can't, those runtimes skip the warning rather than log it on every request. It points you to rotate to `ML-DSA-65` or an RSA key of at least 3072 bits. `ML-DSA-65` keys and RSA keys of 3072 bits or more emit no warning.
+
+To silence the warning while you plan a key rotation, call `ClientAssertion::suppressDeprecationWarnings()` (on request-resetting runtimes such as PHP-FPM, call it during application bootstrap so it applies to every request):
+
+```php
+use Shopify\App\ClientAssertion;
+
+ClientAssertion::suppressDeprecationWarnings();
+```
 
 Things to know:
 

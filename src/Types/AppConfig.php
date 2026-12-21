@@ -6,11 +6,21 @@ namespace Shopify\App\Types;
 
 readonly class AppConfig
 {
+    public bool $opensslVersionWarning;
+
     public function __construct(
         public string $clientId,
         public string $clientSecret,
         public ?string $oldClientSecret = null,
+        mixed $opensslVersionWarning = true,
     ) {
+        if (!is_bool($opensslVersionWarning)) {
+            throw new \InvalidArgumentException(
+                'opensslVersionWarning must be a boolean'
+            );
+        }
+
+        $this->opensslVersionWarning = $opensslVersionWarning;
     }
 
     /**
