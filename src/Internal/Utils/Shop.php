@@ -10,16 +10,19 @@ namespace Shopify\App\Internal\Utils;
  */
 class Shop
 {
-    private const MYSHOPIFY_SUFFIX = '.myshopify.com';
+    /**
+     * Hostname labels contain 1-63 ASCII letters, digits or hyphens,
+     * with a letter or digit at each end (RFC 1035 §2.3.1, RFC 1123 §2.1).
+     */
+    private const SHOP_NAME_PATTERN = '[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?';
+    private const SHOP_DOMAIN_PATTERN = self::SHOP_NAME_PATTERN . '\.myshopify\.com';
 
     /**
      * Check that a value is a valid shop name, e.g. "shop-name".
-     *
-     * The D modifier makes $ match only at the end of the value, not before a final newline.
      */
     public static function isValidShopName(mixed $value): bool
     {
-        return is_string($value) && preg_match('/^[a-zA-Z0-9][a-zA-Z0-9\-]*$/D', $value) === 1;
+        return is_string($value) && preg_match('/\A' . self::SHOP_NAME_PATTERN . '\z/', $value) === 1;
     }
 
     /**
@@ -27,7 +30,7 @@ class Shop
      */
     public static function startsWithValidShopDomain(string $text, int $position): bool
     {
-        return preg_match('/\G[a-zA-Z0-9][a-zA-Z0-9\-]*\.myshopify\.com/', $text, $matches, 0, $position) === 1;
+        return preg_match('/\G' . self::SHOP_DOMAIN_PATTERN . '/', $text, $matches, 0, $position) === 1;
     }
 
     /**
@@ -36,7 +39,6 @@ class Shop
     public static function isValidShopDomain(mixed $value): bool
     {
         return is_string($value)
-            && str_ends_with($value, self::MYSHOPIFY_SUFFIX)
-            && self::isValidShopName(substr($value, 0, -strlen(self::MYSHOPIFY_SUFFIX)));
+            && preg_match('/\A' . self::SHOP_DOMAIN_PATTERN . '\z/', $value) === 1;
     }
 }
